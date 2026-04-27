@@ -3487,6 +3487,8 @@ pub fn scrollCallback(
 
     // log.info("SCROLL: delta_y={} delta_x={}", .{ y.delta, x.delta });
 
+    if (!hasScrollDelta(x, y)) return;
+
     {
         self.renderer_state.mutex.lock();
         defer self.renderer_state.mutex.unlock();
@@ -3568,6 +3570,10 @@ pub fn scrollCallback(
     }
 
     try self.queueRender();
+}
+
+fn hasScrollDelta(x: ScrollAmount, y: ScrollAmount) bool {
+    return x.delta != 0 or y.delta != 0;
 }
 
 /// This is called when the content scale of the surface changes. The surface
@@ -6668,4 +6674,10 @@ test "Surface: rectangle selection logic" {
         9, 2, // expected end
         true, //rectangle selection
     );
+}
+
+test "Surface: scroll render queue only when a row changes" {
+    try std.testing.expect(!hasScrollDelta(.{}, .{}));
+    try std.testing.expect(hasScrollDelta(.{ .delta = 1 }, .{}));
+    try std.testing.expect(hasScrollDelta(.{}, .{ .delta = -1 }));
 }

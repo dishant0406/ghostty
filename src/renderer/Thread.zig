@@ -528,8 +528,9 @@ fn wakeupCallback(
     t.drainMailbox() catch |err|
         log.err("error draining mailbox err={}", .{err});
 
-    // Render immediately
-    _ = renderCallback(t, undefined, undefined, {});
+    if (shouldRenderImmediatelyOnWakeup(t.renderer.hasVsync())) {
+        _ = renderCallback(t, undefined, undefined, {});
+    }
 
     // The below is not used anymore but if we ever want to introduce
     // a configuration to introduce a delay to coalesce renders, we can
@@ -562,9 +563,8 @@ fn drawNowCallback(
         return .rearm;
     };
 
-    // Draw immediately
     const t = self_.?;
-    t.drawFrame(true);
+    t.updateAndDrawFrame(true);
 
     return .rearm;
 }
@@ -606,17 +606,19 @@ fn renderCallback(
         return .disarm;
     };
 
-    // Update our frame data
-    t.renderer.updateFrame(
-        t.state,
-        t.flags.cursor_blink_visible,
+    t.updateAndDrawFrame(false);
+
+    return .disarm;
+}
+
+fn updateAndDrawFrame(self: *Thread, now: bool) void {
+    self.renderer.updateFrame(
+        self.state,
+        self.flags.cursor_blink_visible,
     ) catch |err|
         log.warn("error rendering err={}", .{err});
 
-    // Draw
-    t.drawFrame(false);
-
-    return .disarm;
+    self.drawFrame(now);
 }
 
 fn cursorTimerCallback(
@@ -712,4 +714,13 @@ fn cursorBlinkInterval() u64 {
     }
 
     return CURSOR_BLINK_INTERVAL;
+}
+
+fn shouldRenderImmediatelyOnWakeup(has_vsync: bool) bool {
+    return !has_vsync;
+}
+
+test "renderer wakeup updates immediately only without vsync" {
+    try std.testing.expect(shouldRenderImmediatelyOnWakeup(false));
+    try std.testing.expect(!shouldRenderImmediatelyOnWakeup(true));
 }
