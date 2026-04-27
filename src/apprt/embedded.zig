@@ -847,7 +847,13 @@ pub const Surface = struct {
         yoff: f64,
         mods: input.ScrollMods,
     ) void {
-        self.core_surface.scrollCallback(xoff, yoff, mods) catch |err| {
+        const offset = scalePrecisionScrollOffsets(
+            self.content_scale,
+            xoff,
+            yoff,
+            mods,
+        );
+        self.core_surface.scrollCallback(offset.x, offset.y, mods) catch |err| {
             log.err("error in scroll callback err={}", .{err});
             return;
         };
@@ -987,6 +993,41 @@ pub const Surface = struct {
         return .{ .x = pos.x * scale.x, .y = pos.y * scale.y };
     }
 };
+
+fn scalePrecisionScrollOffsets(
+    content_scale: apprt.ContentScale,
+    xoff: f64,
+    yoff: f64,
+    mods: input.ScrollMods,
+) struct { x: f64, y: f64 } {
+    if (!mods.precision) return .{ .x = xoff, .y = yoff };
+    if (!builtin.target.os.tag.isDarwin()) return .{ .x = xoff, .y = yoff };
+
+    return .{
+        .x = xoff * @as(f64, content_scale.x),
+        .y = yoff * @as(f64, content_scale.y),
+    };
+}
+
+test "scalePrecisionScrollOffsets scales darwin precision deltas" {
+    const testing = std.testing;
+
+    const scaled = scalePrecisionScrollOffsets(
+        .{ .x = 2, .y = 2 },
+        4,
+        -6,
+        .{ .precision = true },
+    );
+
+    if (builtin.target.os.tag.isDarwin()) {
+        try testing.expectEqual(@as(f64, 8), scaled.x);
+        try testing.expectEqual(@as(f64, -12), scaled.y);
+        return;
+    }
+
+    try testing.expectEqual(@as(f64, 4), scaled.x);
+    try testing.expectEqual(@as(f64, -6), scaled.y);
+}
 
 /// Inspector is the state required for the terminal inspector. A terminal
 /// inspector is 1:1 with a Surface.
