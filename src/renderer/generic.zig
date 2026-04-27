@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const xev = @import("xev");
 const wuffs = @import("wuffs");
 const apprt = @import("../apprt.zig");
+const build_config = @import("../build_config.zig");
 const configpkg = @import("../config.zig");
 const font = @import("../font/main.zig");
 const inputpkg = @import("../input.zig");
@@ -81,6 +82,7 @@ const log = std.log.scoped(.generic_renderer);
 pub fn Renderer(comptime GraphicsAPI: type) type {
     return struct {
         const Self = @This();
+        const send_scrollbar_updates = build_config.app_runtime != .none;
 
         pub const API = GraphicsAPI;
 
@@ -1448,7 +1450,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
 
             // After the graphics API is complete (so we defer) we want to
             // update our scrollbar state.
-            defer if (self.scrollbar_dirty) {
+            defer if (send_scrollbar_updates and self.scrollbar_dirty) {
                 // Fail instantly if the surface mailbox if full, we'll just
                 // get it on the next frame.
                 if (self.surface_mailbox.push(.{

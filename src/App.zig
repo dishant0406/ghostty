@@ -280,6 +280,9 @@ fn redrawSurface(
     surface: *apprt.Surface,
 ) !void {
     if (!self.hasRtSurface(surface)) return;
+    if (@hasDecl(apprt.Surface, "finishAppThreadDraw")) {
+        defer surface.finishAppThreadDraw();
+    }
 
     _ = try rt_app.performAction(
         .{ .surface = surface.core() },

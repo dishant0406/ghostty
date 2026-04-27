@@ -120,6 +120,7 @@ pub const App = struct {
     core_app: *CoreApp,
     opts: Options,
     keymap: input.Keymap,
+    wakeup_pending: std.atomic.Value(bool),
 
     /// The configuration for the app. This is owned by this structure.
     config: Config,
@@ -143,6 +144,7 @@ pub const App = struct {
             .config = config_clone,
             .opts = opts,
             .keymap = keymap,
+            .wakeup_pending = std.atomic.Value(bool).init(false),
         };
     }
 
@@ -230,7 +232,8 @@ pub const App = struct {
         return input.KeyboardLayout.mapAppleId(id) orelse .unknown;
     }
 
-    pub fn wakeup(self: *const App) void {
+    pub fn wakeup(self: *App) void {
+        if (!requestHostWakeup(&self.wakeup_pending)) return;
         self.opts.wakeup(self.opts.userdata);
     }
 
@@ -411,6 +414,7 @@ pub const Surface = struct {
     platform: Platform,
     userdata: ?*anyopaque = null,
     core_surface: CoreSurface,
+    redraw_pending: std.atomic.Value(bool),
     content_scale: apprt.ContentScale,
     size: apprt.SurfaceSize,
     cursor_pos: apprt.CursorPos,
@@ -469,6 +473,7 @@ pub const Surface = struct {
             .platform = try .init(opts.platform_tag, opts.platform),
             .userdata = opts.userdata,
             .core_surface = undefined,
+            .redraw_pending = std.atomic.Value(bool).init(false),
             .content_scale = .{
                 .x = @floatCast(opts.scale_factor),
                 .y = @floatCast(opts.scale_factor),
@@ -772,6 +777,14 @@ pub const Surface = struct {
             log.err("error in draw err={}", .{err});
             return;
         };
+    }
+
+    pub fn requestAppThreadDraw(self: *Surface) bool {
+        return !self.redraw_pending.swap(true, .acq_rel);
+    }
+
+    pub fn finishAppThreadDraw(self: *Surface) void {
+        _ = self.redraw_pending.swap(false, .acq_rel);
     }
 
     pub fn updateContentScale(self: *Surface, x: f64, y: f64) void {
@@ -1465,6 +1478,7 @@ pub const CAPI = struct {
     /// Tick the event loop. This should be called whenever the "wakeup"
     /// callback is invoked for the runtime.
     export fn ghostty_app_tick(v: *App) void {
+        beginHostTick(&v.wakeup_pending);
         v.core_app.tick(v) catch |err| {
             log.err("error app tick err={}", .{err});
         };
@@ -2288,3 +2302,27 @@ pub const CAPI = struct {
         }
     };
 };
+
+fn requestHostWakeup(pending: *std.atomic.Value(bool)) bool {
+    return !pending.swap(true, .acq_rel);
+}
+
+fn beginHostTick(pending: *std.atomic.Value(bool)) void {
+    _ = pending.swap(false, .acq_rel);
+}
+
+test "embedded host wakeups dedupe until tick begins" {
+    var pending = std.atomic.Value(bool).init(false);
+    try std.testing.expect(requestHostWakeup(&pending));
+    try std.testing.expect(!requestHostWakeup(&pending));
+    beginHostTick(&pending);
+    try std.testing.expect(requestHostWakeup(&pending));
+}
+
+test "embedded surface redraw requests dedupe until finished" {
+    var pending = std.atomic.Value(bool).init(false);
+    try std.testing.expect(!pending.swap(true, .acq_rel));
+    try std.testing.expect(pending.swap(true, .acq_rel));
+    _ = pending.swap(false, .acq_rel);
+    try std.testing.expect(!pending.swap(true, .acq_rel));
+}

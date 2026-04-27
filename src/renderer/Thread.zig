@@ -18,6 +18,7 @@ const log = std.log.scoped(.renderer_thread);
 
 const DRAW_INTERVAL = 8; // 120 FPS
 const CURSOR_BLINK_INTERVAL = 600;
+const EMBEDDED_RENDER_COALESCE_MS = 1;
 
 /// Whether calls to `drawFrame` must be done from the app thread.
 ///
@@ -500,6 +501,9 @@ fn drawFrame(self: *Thread, now: bool) void {
     if (!now and self.renderer.hasVsync()) return;
 
     if (must_draw_from_app_thread) {
+        if (@hasDecl(apprt.Surface, "requestAppThreadDraw")) {
+            if (!self.surface.requestAppThreadDraw()) return;
+        }
         _ = self.app_mailbox.push(
             .{ .redraw_surface = self.surface },
             .{ .instant = {} },
@@ -529,25 +533,20 @@ fn wakeupCallback(
         log.err("error draining mailbox err={}", .{err});
 
     if (shouldRenderImmediatelyOnWakeup(t.renderer.hasVsync())) {
+        if (must_draw_from_app_thread) {
+            if (t.render_c.state() == .active) return .rearm;
+            t.render_h.run(
+                &t.loop,
+                &t.render_c,
+                EMBEDDED_RENDER_COALESCE_MS,
+                Thread,
+                t,
+                renderCallback,
+            );
+            return .rearm;
+        }
         _ = renderCallback(t, undefined, undefined, {});
     }
-
-    // The below is not used anymore but if we ever want to introduce
-    // a configuration to introduce a delay to coalesce renders, we can
-    // use this.
-    //
-    // // If the timer is already active then we don't have to do anything.
-    // if (t.render_c.state() == .active) return .rearm;
-    //
-    // // Timer is not active, let's start it
-    // t.render_h.run(
-    //     &t.loop,
-    //     &t.render_c,
-    //     10,
-    //     Thread,
-    //     t,
-    //     renderCallback,
-    // );
 
     return .rearm;
 }
